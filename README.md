@@ -3,11 +3,18 @@
 Focus cycles, a site blocker and a work log that syncs to Notion.
 
 ## Install (2 minutes)
-1. Unzip into a folder you will keep. Chrome loads the extension from that folder.
+1. Get `deep-cycle.zip` (or clone this repo) and keep the `deep-cycle` folder somewhere permanent.
 2. Open `chrome://extensions` (Brave: `brave://extensions`, Edge: `edge://extensions`).
 3. Turn on **Developer mode**.
 4. Click **Load unpacked** and select the `deep-cycle` folder.
 5. Click the puzzle icon in the toolbar and pin **Deep Cycle**.
+
+## Update to a new version
+1. Unzip over the **same folder** you loaded before, replacing its files.
+2. Click the reload arrow on the Deep Cycle card in `chrome://extensions`.
+
+Your log, block list and Notion connection stay. Loading from a different folder starts
+empty, and removing the extension deletes the local log, so do neither when updating.
 
 ## Connect Notion (5 minutes, optional to start)
 1. Open https://www.notion.so/developers/connections and create an internal connection.
@@ -33,10 +40,19 @@ Cycles logged before you connect are sent once you do.
 | Action | How |
 |---|---|
 | Open | Toolbar icon, or Alt+Shift+F |
-| Start | Type the task, press Enter |
+| Start | Type the task, choose focus, break and number of cycles, press Enter |
+| Next task | Change "Working on next" during any break |
 | Pause or resume | Button, or Alt+Shift+P |
 | Block a site | **Sites** page, or the button in the popup while on that site |
 | Log the result | Write one line when the cycle ends |
+
+## Sessions of several cycles
+- Choose 1 to 12 cycles. Each next cycle starts by itself when its break ends.
+- **Skip to break** ends the current cycle early and continues the session.
+- **End session** logs the current cycle and stops.
+- If your screen is locked, or there is no keyboard or mouse activity for the first
+  5 minutes of a self-started cycle, it waits at full length until you press Resume.
+- A session left for more than 2 hours after a break is closed.
 
 ## Rules it follows
 - Pausing and breaks unblock sites. "Keep sites blocked while paused" changes that.
@@ -51,6 +67,15 @@ Cycles logged before you connect are sent once you do.
 - Incognito is not covered unless you turn on "Allow in Incognito" for the extension.
 - You can switch it off from `chrome://extensions`.
 
-## Updating
-Replace the files in the folder, then click the reload arrow on the extension card.
-Your log stays. Removing the extension deletes the local log, so export a CSV first.
+## Privacy and permissions
+- Access to all sites is needed to redirect blocked pages. There are no content scripts.
+- The only server the extension can connect to is `api.notion.com` (enforced by its content security policy).
+- The Notion token is stored unencrypted in your browser profile. It is never in this repo.
+
+## Development
+```
+npm install
+npx playwright install chromium
+npm test            # browser tests, Notion is faked
+npm run package     # builds dist/deep-cycle.zip from the last commit
+```

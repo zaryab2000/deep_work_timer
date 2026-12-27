@@ -35,7 +35,7 @@
     <button type="submit">Block site</button>
   </form>
   <p class="error" id="site-error" role="alert" hidden></p>
-  <div class="row" id="suggested" style="flex-wrap:wrap"></div>
+  <div class="row" id="suggested" ></div>
   <ul class="sites" id="list"></ul>
 </section>
 
@@ -44,6 +44,8 @@
     <h2>Timer</h2>
     <label><span>Focus length in minutes</span><input type="number" id="focusMin" min="1" max="180" required></label>
     <label><span>Break length in minutes</span><input type="number" id="breakMin" min="1" max="60" required></label>
+    <label><span>Cycles per session</span><input type="number" id="cycles" min="1" max="12" required></label>
+    <label class="check"><input type="checkbox" id="guardAutoStart"><span>When a cycle starts by itself, pause it if there is no keyboard or mouse activity for 5 minutes</span></label>
     <label class="check"><input type="checkbox" id="autoPauseOnLock"><span>Pause when my screen locks</span></label>
     <label class="check"><input type="checkbox" id="blockWhilePaused"><span>Keep sites blocked while paused</span></label>
     <label class="check"><input type="checkbox" id="openOnCycleEnd"><span>Open a small window when a cycle ends</span></label>
@@ -57,7 +59,7 @@
       <li>Open your work log database in Notion, choose ••• then Connections, and add it.</li>
       <li>Paste the token and the database link below.</li>
     </ol>
-    <label><span>Token</span><input type="password" id="token" autocomplete="off" required></label>
+    <label><span>Token</span><input type="password" id="token" autocomplete="off"></label>
     <label><span>Database link or ID</span><input type="text" id="source" required></label>
     <button class="primary" type="submit">Connect Notion</button>
     <p id="notion-status" role="status"></p>

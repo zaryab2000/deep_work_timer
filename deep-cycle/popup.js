@@ -1,4 +1,4 @@
-import { TAGS, MINUTE, clock, duration, dayKey, matchSite, normaliseSite, summarise } from './lib/core.js';
+import { TAGS, MINUTE, clock, duration, dayKey, matchSite, normaliseSite, summarise, planMinutes, whole } from './lib/core.js';
 import { $, el, read, send, choices, chosen, paintMinutes } from './lib/ui.js';
 
 if (location.search.includes('window')) document.body.classList.add('window');
@@ -6,6 +6,7 @@ if (location.search.includes('window')) document.body.classList.add('window');
 let data = await read();
 let checking = false;
 let shownReview = null;
+let shownBreak = null;
 
 const draft = () => chrome.storage.local.set({ draft: {
   task: $('#task').value, tag: chosen('tag'), note: $('#note').value, noteFor: data.state.reviewId,
@@ -17,9 +18,23 @@ function fillForms() {
   $('#task').value = data.draft.task ?? '';
   choices($('#tags'), 'tag', TAGS.map((t) => [t, t]), data.draft.tag || last?.tag || 'Code');
   const lengths = [...new Set([25, 45, 50, 60, settings.focusMin])].sort((a, b) => a - b);
-  choices($('#lengths'), 'length', lengths.map((m) => [m, `${m} min`]), settings.focusMin);
+  choices($('#lengths'), 'length', lengths.map((m) => [m, `${m}m`]), settings.focusMin);
+  const breaks = [...new Set([5, 10, 15, settings.breakMin])].sort((a, b) => a - b);
+  choices($('#breaks'), 'rest', breaks.map((m) => [m, `${m}m`]), settings.breakMin);
+  $('#cycles').value = settings.cycles;
+  $('#next-tag').replaceChildren(...TAGS.map((t) => el('option', { value: t, textContent: t })));
+  showTotal();
   choices($('#outcomes'), 'outcome', [['Done', 'Done'], ['Partial', 'Partly'], ['Drifted', 'Drifted']]);
   if (data.draft.noteFor && data.draft.noteFor === data.state.reviewId) $('#note').value = data.draft.note;
+}
+
+const cycleCount = () => whole($('#cycles').value, 1, 12, 1);
+
+function showTotal() {
+  const n = cycleCount();
+  const total = planMinutes(n, Number(chosen('length')), Number(chosen('rest')));
+  const end = new Date(Date.now() + total * MINUTE).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  $('#total-time').textContent = `${duration(total * MINUTE)}, until ${end}`;
 }
 
 function render() {
@@ -55,15 +70,43 @@ function render() {
     return b;
   }));
 
+  const { plan } = state;
+  const many = plan?.total > 1;
+  const more = Boolean(plan) && plan.index < plan.total;
+
   if (active) {
-    $('#current').textContent = `${state.session.tag}: ${state.session.task || 'Untitled focus'}`;
-    $('#reason').textContent = state.pauseReason || 'Paused. Sites are open until you resume.';
-    if (state.phase === 'paused' && settings.blockWhilePaused && !state.pauseReason) $('#reason').textContent = 'Paused. Sites stay blocked.';
+    const s = state.session;
+    $('#progress').hidden = !many;
+    if (many) {
+      $('#progress strong').textContent = `Cycle ${plan.index} of ${plan.total}`;
+      $('#progress .pips').replaceChildren(...Array.from({ length: plan.total }, (_, i) =>
+        el('i', { className: i < plan.index - 1 ? 'done' : i === plan.index - 1 ? 'now' : '' })));
+    }
+    $('#current').textContent = `${s.tag}: ${s.task || 'Untitled focus'}`;
+    const open = settings.blockWhilePaused ? 'Sites stay blocked.' : 'Sites are open until you resume.';
+    $('#reason').textContent = state.pauseReason || `Paused. ${open}`;
     $('#reason').hidden = state.phase !== 'paused';
     $('#toggle').textContent = state.phase === 'paused' ? 'Resume' : 'Pause';
+    $('#finish').textContent = more ? 'Skip to break' : 'Finish now';
+    $('#finish').hidden = state.waiting;
+    $('#end-running').hidden = !many && !state.waiting;
     const sites = settings.blocklist.length;
-    const s = state.session;
-    $('#meta').textContent = `Cycle ${todays.length + 1} today. ${sites} ${sites === 1 ? 'site' : 'sites'} on your block list. ${s.pauses} ${s.pauses === 1 ? 'pause' : 'pauses'}, ${s.attempts} blocked ${s.attempts === 1 ? 'visit' : 'visits'}.`;
+    $('#meta').textContent = `${sites} ${sites === 1 ? 'site' : 'sites'} on your block list. ${s.pauses} ${s.pauses === 1 ? 'pause' : 'pauses'}, ${s.attempts} blocked ${s.attempts === 1 ? 'visit' : 'visits'} this cycle.`;
+  }
+
+  if (state.phase === 'break') {
+    $('#break-title').textContent = many ? (more ? `Break after cycle ${plan.index} of ${plan.total}` : `All ${plan.total} cycles done`) : 'Break';
+    $('#break-text').textContent = more ? 'The next cycle starts when this ends.' : 'Sites are open. Stand up, drink water.';
+    $('#up-next').hidden = !more;
+    $('#again').textContent = more ? `Start cycle ${plan.index + 1} now` : 'Start one more cycle, same task';
+    $('#new-task').textContent = more ? 'End session' : 'End break and pick a new task';
+    const key = `${state.endsAt}`;
+    if (key !== shownBreak && plan) { // fill once per break, so typing is not overwritten
+      shownBreak = key;
+      const typed = data.nextTask;
+      $('#next-task').value = typed?.task ?? plan.task;
+      $('#next-tag').value = typed?.tag ?? plan.tag;
+    }
   }
 
   const message = sync.error
@@ -103,18 +146,24 @@ async function offerBlock() {
   };
 }
 
-const start = async (task, tag, minutes) => {
+const start = async (task, tag, options) => {
   await chrome.storage.local.set({ draft: { tag } });
   $('#task').value = '';
-  await send('start', { task, tag, minutes });
+  await send('start', { task, tag, ...options });
 };
 
 $('#setup').addEventListener('submit', (e) => {
   e.preventDefault();
   if (!$('#task').value.trim()) return $('#task').focus();
-  start($('#task').value, chosen('tag'), Number(chosen('length')));
+  start($('#task').value, chosen('tag'), { minutes: Number(chosen('length')), breakMin: Number(chosen('rest')), cycles: cycleCount() });
 });
-$('#setup').addEventListener('input', draft);
+$('#setup').addEventListener('input', () => { draft(); showTotal(); });
+const step = (by) => { $('#cycles').value = whole(cycleCount() + by, 1, 12, 1); showTotal(); };
+$('#fewer').onclick = () => step(-1);
+$('#more').onclick = () => step(1);
+$('#cycles').onchange = () => { $('#cycles').value = cycleCount(); };
+$('#up-next').addEventListener('input', () => chrome.storage.local.set({ nextTask: { task: $('#next-task').value, tag: $('#next-tag').value } }));
+$('#end-running').onclick = () => send('endSession');
 $('#review').addEventListener('input', draft);
 $('#review').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -130,13 +179,15 @@ const saveNote = async () => {
 };
 $('#new-task').onclick = async () => {
   await saveNote();
-  await send('endBreak');
+  await send('endSession');
   $('#task').focus();
 };
 $('#again').onclick = async () => {
   const last = data.sessions.at(-1);
+  const { plan } = data.state;
   await saveNote();
-  start(last?.task || '', last?.tag || 'Code', data.settings.focusMin);
+  if (plan && plan.index < plan.total) return send('startNext');
+  start(last?.task || '', last?.tag || 'Code', { minutes: data.settings.focusMin, cycles: 1, remember: false });
 };
 
 chrome.storage.onChanged.addListener(async () => { data = await read(); render(); });

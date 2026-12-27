@@ -1,13 +1,17 @@
-import { DEFAULT_SETTINGS, DEFAULT_STATE, MINUTE, matchSite, siteRegex } from './lib/core.js';
+import { DEFAULT_SETTINGS, DEFAULT_STATE, MINUTE, matchSite, siteRegex, whole } from './lib/core.js';
 import { pushSession, resolveSource } from './lib/notion.js';
 
 const SLEEP_GAP = 3 * MINUTE;
+const ABANDONED = 120 * MINUTE; // a session left this long is over
+const PRESENCE_WINDOW = 5 * MINUTE;
 
 /* ---------- storage ---------- */
 
 async function load() {
-  const data = await chrome.storage.local.get(['state', 'settings', 'sessions']);
+  const data = await chrome.storage.local.get(['state', 'settings', 'sessions', 'draft', 'nextTask']);
   return {
+    draft: data.draft || {},
+    nextTask: data.nextTask || null,
     state: { ...DEFAULT_STATE, ...data.state },
     settings: { ...DEFAULT_SETTINGS, ...data.settings },
     sessions: data.sessions || [],
@@ -28,6 +32,7 @@ async function change(fn) {
     const before = { phase: data.state.phase, sites: data.settings.blocklist.join() };
     await fn(data);
     await chrome.storage.local.set({ state: data.state, settings: data.settings, sessions: data.sessions });
+    if (data.usedNextTask) await chrome.storage.local.remove('nextTask');
     await applySideEffects(data, before);
   });
 }
@@ -41,12 +46,55 @@ function pause(data, at, reason) {
   if (state.phase !== 'focus') return;
   state.remainingMs = Math.max(0, state.endsAt - at);
   state.phase = 'paused';
+  state.checkAt = 0;
   state.pauseReason = reason;
   state.session.pauses += 1;
 }
 
+function startCycle(data, { task, tag, minutes }, now) {
+  const { state } = data;
+  state.phase = 'focus';
+  state.waiting = false;
+  state.checkAt = 0;
+  state.pauseReason = '';
+  state.endsAt = now + minutes * MINUTE;
+  state.lastBeat = now;
+  state.session = { id: crypto.randomUUID(), task, tag, plannedMin: minutes, startedAt: now, pauses: 0, attempts: 0 };
+}
+
+const hasNextCycle = ({ plan }) => Boolean(plan) && plan.index < plan.total;
+
+/** Moves the session on to its next cycle, using the task typed during the break if any. */
+function nextCycle(data, now) {
+  const { plan } = data.state;
+  plan.index += 1;
+  plan.task = data.nextTask?.task?.trim() || plan.task;
+  plan.tag = data.nextTask?.tag || plan.tag;
+  data.nextTask = null;
+  data.usedNextTask = true;
+  startCycle(data, { task: plan.task, tag: plan.tag, minutes: plan.focusMin }, now);
+}
+
+/** Holds a self-started cycle at full length until you resume it. Not counted as a pause. */
+function holdForUser(state, reason) {
+  state.phase = 'paused';
+  state.waiting = true;
+  state.checkAt = 0;
+  state.pauseReason = reason;
+  state.remainingMs = state.session.plannedMin * MINUTE;
+}
+
+function endSession(state) {
+  state.phase = 'idle';
+  state.plan = null;
+  state.session = null;
+  state.waiting = false;
+  state.checkAt = 0;
+  state.pauseReason = '';
+}
+
 function finish(data, now, { startBreak }) {
-  const { state, sessions } = data;
+  const { state, sessions, draft } = data;
   const s = state.session;
   if (!s) return;
   const plannedMs = s.plannedMin * MINUTE;
@@ -56,10 +104,18 @@ function finish(data, now, { startBreak }) {
   const endedAt = state.phase === 'focus' ? Math.min(now, state.endsAt) : now;
   state.session = null;
   state.pauseReason = '';
+  state.waiting = false;
+  state.checkAt = 0;
   if (focusMs < MINUTE) { // an accidental start is not worth logging
-    state.phase = 'idle';
+    endSession(state);
     return;
   }
+  // Keep a half-typed note for the previous cycle rather than losing it.
+  const previous = sessions.find((x) => x.id === state.reviewId);
+  if (previous && !previous.note && draft.noteFor === previous.id && draft.note?.trim()) {
+    Object.assign(previous, { note: draft.note.trim(), ready: true, dirty: true, rev: previous.rev + 1 });
+  }
+  closeReview(data);
   sessions.push({
     ...s, focusMs, full, endedAt,
     flow: full && s.pauses === 0 && s.attempts === 0,
@@ -68,10 +124,11 @@ function finish(data, now, { startBreak }) {
   state.reviewId = s.id;
   if (startBreak) {
     state.phase = 'break';
-    state.breakMin = data.settings.breakMin;
+    state.breakMin = state.plan?.breakMin ?? data.settings.breakMin;
     state.endsAt = endedAt + state.breakMin * MINUTE;
   } else {
-    state.phase = 'idle';
+    endSession(state);
+    closeReview(data); // no break to wait for, so sync now; a later note updates the row
   }
 }
 
@@ -81,8 +138,27 @@ function closeReview(data) {
   if (s && !s.ready) { s.ready = true; s.dirty = true; }
 }
 
+async function breakOver(data, now, events) {
+  const { state, settings } = data;
+  const late = now - state.endsAt;
+  closeReview(data);
+  if (!hasNextCycle(state) || late > ABANDONED) {
+    endSession(state);
+    events.push('break-ended');
+    return;
+  }
+  nextCycle(data, now);
+  if (late > SLEEP_GAP) {
+    holdForUser(state, 'Your computer was away when the break ended.');
+  } else if (settings.guardAutoStart) {
+    if ((await chrome.idle.queryState(60)) === 'locked') holdForUser(state, 'Your screen was locked when the break ended.');
+    else state.checkAt = now + PRESENCE_WINDOW;
+  }
+  events.push(state.waiting ? 'cycle-waiting' : 'cycle-started');
+}
+
 /** Brings state up to date with the clock. Safe to call at any time. */
-function catchUp(data, events) {
+async function catchUp(data, events) {
   const { state } = data;
   const now = Date.now();
   if (state.phase === 'focus') {
@@ -91,29 +167,39 @@ function catchUp(data, events) {
     } else if (now >= state.endsAt - 500) {
       finish(data, state.endsAt, { startBreak: true });
       events.push('focus-ended');
+    } else if (state.checkAt && now >= state.checkAt) {
+      state.checkAt = 0;
+      if ((await chrome.idle.queryState(PRESENCE_WINDOW / 1000)) !== 'active') {
+        holdForUser(state, 'No keyboard or mouse activity since this cycle began, so nothing was counted.');
+        events.push('cycle-waiting');
+      }
     }
   }
-  if (state.phase === 'break' && now >= state.endsAt - 500) {
-    state.phase = 'idle';
-    closeReview(data);
-    events.push('break-ended');
-  }
+  if (state.phase === 'break' && now >= state.endsAt - 500) await breakOver(data, now, events);
   state.lastBeat = now;
+}
+
+function announce(events, state) {
+  const { plan } = state;
+  const which = plan && plan.total > 1 ? `Cycle ${plan.index} of ${plan.total}` : 'Cycle';
+  if (events.includes('cycle-waiting')) notify(`${which} is waiting for you`, 'Open Deep Cycle and press Resume.');
+  else if (events.includes('cycle-started')) notify(`${which} started`, plan.task || 'Back to work.');
+  else if (events.includes('focus-ended')) {
+    const more = hasNextCycle(state);
+    notify(more || !plan || plan.total === 1 ? `${which} complete` : `All ${plan.total} cycles done`,
+      more ? `Note what you got done. The next one starts in ${state.breakMin} minutes.` : 'Note what you got done, then take your break.');
+  } else if (events.includes('break-ended')) notify('Break over', 'Open Deep Cycle to start the next one.');
 }
 
 async function tick() {
   const events = [];
-  let openOnEnd = false;
-  await change((data) => {
-    catchUp(data, events);
-    openOnEnd = data.settings.openOnCycleEnd;
+  let after;
+  await change(async (data) => {
+    await catchUp(data, events);
+    after = data;
   });
-  if (events.includes('focus-ended')) {
-    notify('Cycle complete', 'Note what you got done, then take your break.');
-    if (openOnEnd) openReviewWindow();
-  } else if (events.includes('break-ended')) {
-    notify('Break over', 'Open Deep Cycle to start the next one.');
-  }
+  announce(events, after.state);
+  if (events.includes('focus-ended') && after.settings.openOnCycleEnd) openReviewWindow();
   // After a failure, wait five minutes before trying Notion again.
   const { sync } = await chrome.storage.local.get('sync');
   if (!sync?.error || Date.now() - sync.at > 5 * MINUTE) syncNotion();
@@ -158,7 +244,8 @@ async function paintBadge({ state }) {
   }
   await chrome.action.setBadgeText({ text });
   const label = { idle: 'Deep Cycle', focus: `Focusing, ${text} min left`, paused: `Paused, ${text} min left`, break: `Break, ${text} min left` };
-  await chrome.action.setTitle({ title: label[state.phase] });
+  const progress = state.plan?.total > 1 ? ` (cycle ${state.plan.index} of ${state.plan.total})` : '';
+  await chrome.action.setTitle({ title: label[state.phase] + progress });
 }
 
 async function applySideEffects(data, before) {
@@ -178,8 +265,12 @@ function notify(title, message) {
   chrome.notifications.create({ type: 'basic', iconUrl: 'icons/128.png', title, message });
 }
 
-function openReviewWindow() {
-  chrome.windows.create({ url: 'popup.html?window', type: 'popup', width: 376, height: 640 }).catch(() => {});
+async function openReviewWindow() {
+  // One window at a time: five cycles should not leave five windows behind.
+  const { reviewWindow } = await chrome.storage.session.get('reviewWindow');
+  if (reviewWindow) await chrome.windows.remove(reviewWindow).catch(() => {});
+  const win = await chrome.windows.create({ url: 'popup.html?window', type: 'popup', width: 376, height: 700 }).catch(() => null);
+  if (win) await chrome.storage.session.set({ reviewWindow: win.id });
 }
 
 /* ---------- Notion sync ---------- */
@@ -217,26 +308,39 @@ const actions = {
     const { state, settings } = data;
     if (state.phase === 'focus' || state.phase === 'paused') return;
     closeReview(data);
-    const now = Date.now();
-    const minutes = Math.min(180, Math.max(1, Math.round(msg.minutes || settings.focusMin)));
-    settings.focusMin = minutes;
-    state.phase = 'focus';
+    const focusMin = whole(msg.minutes, 1, 180, settings.focusMin);
+    const breakMin = whole(msg.breakMin, 1, 60, settings.breakMin);
+    const total = whole(msg.cycles, 1, 12, 1);
+    // "One more cycle" must not overwrite the session length you normally use.
+    if (msg.remember !== false) Object.assign(settings, { focusMin, breakMin, cycles: total });
+    const task = String(msg.task).trim();
     state.reviewId = null;
-    state.endsAt = now + minutes * MINUTE;
-    state.lastBeat = now;
-    state.session = { id: crypto.randomUUID(), task: msg.task.trim(), tag: msg.tag, plannedMin: minutes, startedAt: now, pauses: 0, attempts: 0 };
+    state.plan = { total, index: 1, task, tag: msg.tag, focusMin, breakMin };
+    data.usedNextTask = true;
+    startCycle(data, { task, tag: msg.tag, minutes: focusMin }, Date.now());
   },
   pause: (data) => pause(data, Date.now(), ''),
   resume: (data) => {
     const { state } = data;
     if (state.phase !== 'paused') return;
+    if (state.waiting) state.session.startedAt = Date.now();
     state.phase = 'focus';
+    state.waiting = false;
     state.pauseReason = '';
     state.endsAt = Date.now() + state.remainingMs;
     state.lastBeat = Date.now();
   },
   finish: (data) => finish(data, Date.now(), { startBreak: true }),
-  endBreak: (data) => { if (data.state.phase === 'break') { data.state.phase = 'idle'; closeReview(data); } },
+  startNext: (data) => {
+    if (data.state.phase !== 'break' || !hasNextCycle(data.state)) return;
+    closeReview(data);
+    nextCycle(data, Date.now());
+  },
+  endSession: (data) => {
+    const { state } = data;
+    if (state.phase === 'focus' || state.phase === 'paused') finish(data, Date.now(), { startBreak: false });
+    else { closeReview(data); endSession(state); }
+  },
   review: (data, msg) => {
     const s = data.sessions.find((x) => x.id === msg.id);
     if (s) Object.assign(s, { outcome: msg.outcome || s.outcome, note: (msg.note ?? s.note).trim(), ready: true, dirty: true, rev: s.rev + 1 });
@@ -259,7 +363,7 @@ async function handle(msg, sender) {
   }
   if (msg.type === 'connect') {
     try {
-      const token = msg.token.trim();
+      const token = msg.token.trim() || (await load()).settings.notionToken;
       const source = await resolveSource(token, msg.source);
       await change(({ settings }) => Object.assign(settings, { notionToken: token, notionSource: source }));
       await chrome.storage.local.set({ sync: { error: '', at: Date.now() } });

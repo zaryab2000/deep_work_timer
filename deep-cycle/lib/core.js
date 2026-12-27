@@ -4,6 +4,8 @@ export const MINUTE = 60_000;
 export const DEFAULT_SETTINGS = {
   focusMin: 50,
   breakMin: 10,
+  cycles: 1,
+  guardAutoStart: true,
   blocklist: [],
   autoPauseOnLock: true,
   blockWhilePaused: false,
@@ -21,6 +23,9 @@ export const DEFAULT_STATE = {
   lastBeat: 0,
   reviewId: null,
   pauseReason: '',
+  plan: null, // { total, index, task, tag, focusMin, breakMin }
+  waiting: false, // a cycle that started by itself and is waiting for you
+  checkAt: 0, // when to confirm someone is at the keyboard
 };
 
 /** Turns whatever was typed or pasted into "domain.com" or "domain.com/path". */
@@ -50,6 +55,14 @@ export function siteRegex(site) {
 export function matchSite(url, blocklist) {
   return blocklist.find((site) => new RegExp(siteRegex(site), 'i').test(url)) || null;
 }
+
+/** Total minutes for a session: there is no break counted after the last cycle. */
+export const planMinutes = (cycles, focusMin, breakMin) => cycles * focusMin + (cycles - 1) * breakMin;
+
+export const whole = (value, min, max, fallback) => {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n >= min ? Math.min(max, n) : fallback;
+};
 
 export function clock(ms) {
   const total = Math.max(0, Math.ceil(ms / 1000));

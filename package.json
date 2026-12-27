@@ -1,0 +1,10 @@
+{
+  "name": "deep-cycle",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/e2e.mjs",
+    "package": "mkdir -p dist && git archive --format=zip -o dist/deep-cycle.zip HEAD deep-cycle"
+  },
+  "devDependencies": { "playwright": "^1" }
+}

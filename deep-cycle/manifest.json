@@ -1,11 +1,14 @@
 {
   "manifest_version": 3,
   "name": "Deep Cycle",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Focus cycles, site blocking and a work log that syncs to Notion.",
   "minimum_chrome_version": "120",
   "permissions": ["storage", "alarms", "declarativeNetRequest", "notifications", "activeTab", "idle"],
   "host_permissions": ["<all_urls>"],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; connect-src https://api.notion.com; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+  },
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {
     "default_popup": "popup.html",

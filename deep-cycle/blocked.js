@@ -8,10 +8,12 @@ try {
 } catch { /* opened without an address */ }
 const host = target?.hostname.replace(/^www\./, '') || 'This site';
 
+if (window.top !== window) throw new Error('Deep Cycle does not run inside frames.');
+
 let data = await read();
 
 // Count a real visit once: not tabs that were already open, and not reloads.
-if (window.top === window && !location.search.includes('swept') && !history.state?.counted) {
+if (!location.search.includes('swept') && !history.state?.counted) {
   history.replaceState({ counted: true }, '');
   send('attempt');
 }

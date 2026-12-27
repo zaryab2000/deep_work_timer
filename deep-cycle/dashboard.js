@@ -97,8 +97,10 @@ function fillSettings() {
   const s = data.settings;
   $('#focusMin').value = s.focusMin;
   $('#breakMin').value = s.breakMin;
-  for (const k of ['autoPauseOnLock', 'blockWhilePaused', 'openOnCycleEnd']) $(`#${k}`).checked = s[k];
-  $('#token').value = s.notionToken;
+  $('#cycles').value = s.cycles;
+  for (const k of ['guardAutoStart', 'autoPauseOnLock', 'blockWhilePaused', 'openOnCycleEnd']) $(`#${k}`).checked = s[k];
+  // The saved token is never written back into the page.
+  $('#token').placeholder = s.notionToken ? 'Saved. Leave blank to keep it.' : '';
   $('#source').value = s.notionSource;
 }
 
@@ -113,7 +115,8 @@ $('#add').onsubmit = (e) => {
 $('#timer').onsubmit = async (e) => {
   e.preventDefault();
   await send('settings', { patch: {
-    focusMin: Number($('#focusMin').value), breakMin: Number($('#breakMin').value),
+    focusMin: Number($('#focusMin').value), breakMin: Number($('#breakMin').value), cycles: Number($('#cycles').value),
+    guardAutoStart: $('#guardAutoStart').checked,
     autoPauseOnLock: $('#autoPauseOnLock').checked, blockWhilePaused: $('#blockWhilePaused').checked,
     openOnCycleEnd: $('#openOnCycleEnd').checked,
   } });
@@ -124,6 +127,7 @@ $('#notion').onsubmit = async (e) => {
   $('#notion-status').textContent = 'Connecting…';
   const result = await send('connect', { token: $('#token').value, source: $('#source').value });
   data = await read();
+  if (result.ok) $('#token').value = '';
   renderNotionStatus();
   if (!result.ok) { $('#notion-status').className = 'error'; $('#notion-status').textContent = result.error; }
 };

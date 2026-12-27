@@ -9,13 +9,14 @@ export function el(tag, props = {}, ...children) {
 }
 
 export async function read() {
-  const d = await chrome.storage.local.get(['state', 'settings', 'sessions', 'sync', 'draft']);
+  const d = await chrome.storage.local.get(['state', 'settings', 'sessions', 'sync', 'draft', 'nextTask']);
   return {
     state: { ...DEFAULT_STATE, ...d.state },
     settings: { ...DEFAULT_SETTINGS, ...d.settings },
     sessions: d.sessions || [],
     sync: d.sync || {},
     draft: d.draft || {},
+    nextTask: d.nextTask || null,
   };
 }
 

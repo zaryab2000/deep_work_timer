@@ -25,7 +25,16 @@
     <label for="task"><h2>What are you working on?</h2></label>
     <input type="text" id="task" maxlength="200" autocomplete="off" required placeholder="Draft the x402 article intro">
     <fieldset id="tags" class="choices"><legend>Type of work</legend></fieldset>
-    <fieldset id="lengths" class="choices even"><legend>Cycle length</legend></fieldset>
+    <div class="pick"><span aria-hidden="true">Focus</span><fieldset id="lengths" class="choices even"><legend>Focus minutes</legend></fieldset></div>
+    <div class="pick"><span aria-hidden="true">Break</span><fieldset id="breaks" class="choices even"><legend>Break minutes</legend></fieldset></div>
+    <div class="pick"><label for="cycles">Cycles</label>
+      <div class="row">
+        <button type="button" id="fewer" aria-label="One cycle fewer">−</button>
+        <input type="number" id="cycles" min="1" max="12" inputmode="numeric">
+        <button type="button" id="more" aria-label="One cycle more">+</button>
+        <span id="total-time" class="muted"></span>
+      </div>
+    </div>
     <button class="primary" type="submit">Start focusing</button>
     <div class="today">
       <div id="today"></div>
@@ -34,23 +43,32 @@
   </form>
 
   <section id="running" class="stack" hidden>
+    <div class="progress" id="progress"><strong></strong><div class="pips"></div></div>
     <div class="task" id="current"></div>
     <div id="reason" class="muted" hidden></div>
     <div class="clock" id="clock" role="timer"></div>
     <div class="minutes" id="grid"></div>
     <div class="row">
       <button class="primary grow" id="toggle"></button>
-      <button id="finish">Finish now</button>
+      <button id="finish"></button>
     </div>
     <div class="muted" id="meta"></div>
+    <button class="link" id="end-running">End session</button>
   </section>
 
   <section id="break" class="stack" hidden>
-    <div><h2>Break</h2><div class="muted">Sites are open. Stand up, drink water.</div></div>
+    <div><h2 id="break-title">Break</h2><div class="muted" id="break-text"></div></div>
     <div class="clock" id="break-clock" role="timer"></div>
     <div class="minutes" id="break-grid"></div>
-    <button class="primary" id="again">Start next cycle, same task</button>
-    <button id="new-task">End break and pick a new task</button>
+    <div class="stack" id="up-next">
+      <label for="next-task">Working on next</label>
+      <div class="row">
+        <input type="text" id="next-task" class="grow" maxlength="200" autocomplete="off">
+        <select id="next-tag" aria-label="Type of work for the next cycle"></select>
+      </div>
+    </div>
+    <button class="primary" id="again"></button>
+    <button id="new-task"></button>
   </section>
 </main>
 <footer class="stack">
