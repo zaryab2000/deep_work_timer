@@ -14,6 +14,7 @@
   <form id="review" class="note stack" hidden>
     <h2 id="review-title">What did you get done?</h2>
     <textarea id="note" aria-label="What you got done" placeholder="One line is enough"></textarea>
+    <label class="check" id="done-row" hidden><input type="checkbox" id="task-done"><span>Finished the whole task, tick it off</span></label>
     <fieldset id="outcomes" class="choices even"><legend>How did it go?</legend></fieldset>
     <div class="row">
       <button class="primary grow" type="submit">Save note</button>
@@ -24,6 +25,7 @@
   <form id="setup" class="stack" hidden>
     <label for="task"><h2>What are you working on?</h2></label>
     <input type="text" id="task" maxlength="200" autocomplete="off" required placeholder="Draft the x402 article intro">
+    <div id="planned" class="planned" hidden></div>
     <fieldset id="tags" class="choices"><legend>Type of work</legend></fieldset>
     <div class="pick"><span aria-hidden="true">Focus</span><fieldset id="lengths" class="choices even"><legend>Focus minutes</legend></fieldset></div>
     <div class="pick"><span aria-hidden="true">Break</span><fieldset id="breaks" class="choices even"><legend>Break minutes</legend></fieldset></div>

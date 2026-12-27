@@ -1,4 +1,4 @@
-import { MINUTE, dayKey, duration, normaliseSite, summarise, weekStart, localIso } from './lib/core.js';
+import { MINUTE, dayKey, duration, normaliseApp, normaliseSite, summarise, weekStart, localIso } from './lib/core.js';
 import { $, el, read, send } from './lib/ui.js';
 
 const SUGGESTED = ['x.com', 'twitter.com', 'youtube.com', 'instagram.com', 'reddit.com', 'linkedin.com'];
@@ -102,6 +102,7 @@ function fillSettings() {
   // The saved token is never written back into the page.
   $('#token').placeholder = s.notionToken ? 'Saved. Leave blank to keep it.' : '';
   $('#source').value = s.notionSource;
+  $('#appUrl').value = s.appUrl;
 }
 
 $('#add').onsubmit = (e) => {
@@ -121,6 +122,16 @@ $('#timer').onsubmit = async (e) => {
     openOnCycleEnd: $('#openOnCycleEnd').checked,
   } });
   $('#timer-status').textContent = 'Saved.';
+};
+$('#app').onsubmit = async (e) => {
+  e.preventDefault();
+  const appUrl = normaliseApp($('#appUrl').value);
+  const status = $('#app-status');
+  status.className = appUrl === null ? 'error' : '';
+  if (appUrl === null) { status.textContent = 'Use an https address, or http for localhost or your own network.'; return; }
+  await send('settings', { patch: { appUrl } });
+  $('#appUrl').value = appUrl;
+  status.textContent = appUrl ? 'Saved. Reload the app tab.' : 'Saved. The link is off.';
 };
 $('#notion').onsubmit = async (e) => {
   e.preventDefault();

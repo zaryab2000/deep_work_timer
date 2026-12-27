@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS = {
   openOnCycleEnd: true,
   notionToken: '',
   notionSource: '',
+  appUrl: 'http://localhost:8787', // Deep Work Tasks; empty turns the link off
 };
 
 export const DEFAULT_STATE = {
@@ -54,6 +55,21 @@ export function siteRegex(site) {
 
 export function matchSite(url, blocklist) {
   return blocklist.find((site) => new RegExp(siteRegex(site), 'i').test(url)) || null;
+}
+
+/**
+ * The address of Deep Work Tasks, reduced to its origin. Plain http is accepted only for this
+ * computer or your own network. Returns '' to turn the link off and null if unusable.
+ */
+export function normaliseApp(input) {
+  const text = String(input ?? '').trim();
+  if (!text) return '';
+  let url;
+  try { url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`); } catch { return null; }
+  if (url.username || url.password) return null;
+  const local = /^(localhost|127\.0\.0\.1|10(\.\d+){3}|192\.168(\.\d+){2}|172\.(1[6-9]|2\d|3[01])(\.\d+){2})$/.test(url.hostname);
+  if (url.protocol === 'https:' ? !url.hostname.includes('.') && !local : !(url.protocol === 'http:' && local)) return null;
+  return url.origin;
 }
 
 /** Total minutes for a session: there is no break counted after the last cycle. */

@@ -1,4 +1,5 @@
-import { DEFAULT_SETTINGS, DEFAULT_STATE, MINUTE, matchSite, siteRegex, whole } from './lib/core.js';
+import { DEFAULT_SETTINGS, DEFAULT_STATE, MINUTE, dayKey, matchSite, normaliseApp, siteRegex, whole } from './lib/core.js';
+import { appTabs, captureFrom, cleanTasks, post, registerBridge, sessionsMessage, stateMessage } from './lib/bridge.js';
 import { pushSession, resolveSource } from './lib/notion.js';
 
 const SLEEP_GAP = 3 * MINUTE;
@@ -29,11 +30,14 @@ function locked(fn) {
 async function change(fn) {
   return locked(async () => {
     const data = await load();
-    const before = { phase: data.state.phase, sites: data.settings.blocklist.join() };
+    const before = { phase: data.state.phase, sites: data.settings.blocklist.join(), app: data.settings.appUrl };
     await fn(data);
     await chrome.storage.local.set({ state: data.state, settings: data.settings, sessions: data.sessions });
     if (data.usedNextTask) await chrome.storage.local.remove('nextTask');
     await applySideEffects(data, before);
+    if (data.settings.appUrl !== before.app) await registerBridge(data.settings.appUrl);
+    // Not awaited: a busy app tab must never hold up the timer.
+    post(data.settings.appUrl, [stateMessage(data), ...sessionsMessage(data)]).catch(() => {});
   });
 }
 
@@ -51,7 +55,7 @@ function pause(data, at, reason) {
   state.session.pauses += 1;
 }
 
-function startCycle(data, { task, tag, minutes }, now) {
+function startCycle(data, { task, tag, minutes, taskId = '' }, now) {
   const { state } = data;
   state.phase = 'focus';
   state.waiting = false;
@@ -59,7 +63,7 @@ function startCycle(data, { task, tag, minutes }, now) {
   state.pauseReason = '';
   state.endsAt = now + minutes * MINUTE;
   state.lastBeat = now;
-  state.session = { id: crypto.randomUUID(), task, tag, plannedMin: minutes, startedAt: now, pauses: 0, attempts: 0 };
+  state.session = { id: crypto.randomUUID(), task, tag, taskId, plannedMin: minutes, startedAt: now, pauses: 0, attempts: 0 };
 }
 
 const hasNextCycle = ({ plan }) => Boolean(plan) && plan.index < plan.total;
@@ -68,11 +72,13 @@ const hasNextCycle = ({ plan }) => Boolean(plan) && plan.index < plan.total;
 function nextCycle(data, now) {
   const { plan } = data.state;
   plan.index += 1;
-  plan.task = data.nextTask?.task?.trim() || plan.task;
+  const typed = data.nextTask?.task?.trim();
+  if (typed && typed !== plan.task) plan.taskId = ''; // different work: no longer that task
+  plan.task = typed || plan.task;
   plan.tag = data.nextTask?.tag || plan.tag;
   data.nextTask = null;
   data.usedNextTask = true;
-  startCycle(data, { task: plan.task, tag: plan.tag, minutes: plan.focusMin }, now);
+  startCycle(data, { task: plan.task, tag: plan.tag, minutes: plan.focusMin, taskId: plan.taskId }, now);
 }
 
 /** Holds a self-started cycle at full length until you resume it. Not counted as a pause. */
@@ -314,10 +320,11 @@ const actions = {
     // "One more cycle" must not overwrite the session length you normally use.
     if (msg.remember !== false) Object.assign(settings, { focusMin, breakMin, cycles: total });
     const task = String(msg.task).trim();
+    const taskId = String(msg.taskId || '');
     state.reviewId = null;
-    state.plan = { total, index: 1, task, tag: msg.tag, focusMin, breakMin };
+    state.plan = { total, index: 1, task, tag: msg.tag, taskId, focusMin, breakMin };
     data.usedNextTask = true;
-    startCycle(data, { task, tag: msg.tag, minutes: focusMin }, Date.now());
+    startCycle(data, { task, tag: msg.tag, minutes: focusMin, taskId }, Date.now());
   },
   pause: (data) => pause(data, Date.now(), ''),
   resume: (data) => {
@@ -344,10 +351,17 @@ const actions = {
   review: (data, msg) => {
     const s = data.sessions.find((x) => x.id === msg.id);
     if (s) Object.assign(s, { outcome: msg.outcome || s.outcome, note: (msg.note ?? s.note).trim(), ready: true, dirty: true, rev: s.rev + 1 });
+    if (s?.taskId && msg.taskDone) {
+      s.taskDone = true;
+      // Later cycles of this session are no longer time on a finished task.
+      if (data.state.plan?.taskId === s.taskId) data.state.plan.taskId = '';
+    }
     if (data.state.reviewId === msg.id) data.state.reviewId = null;
   },
   settings: (data, msg) => {
-    Object.assign(data.settings, msg.patch);
+    const patch = { ...msg.patch };
+    if ('appUrl' in patch) patch.appUrl = normaliseApp(patch.appUrl) ?? data.settings.appUrl;
+    Object.assign(data.settings, patch);
   },
   remove: (data, msg) => {
     data.sessions = data.sessions.filter((x) => x.id !== msg.id);
@@ -384,17 +398,121 @@ async function handle(msg, sender) {
   return { ok: true };
 }
 
+/* ---------- Deep Work Tasks ---------- */
+
+/** Everything the app needs when it opens or asks. */
+async function greeting() {
+  const data = await load();
+  const { captures = [] } = await chrome.storage.local.get('captures');
+  return [stateMessage(data), ...sessionsMessage(data), ...(captures.length ? [{ type: 'captures', captures }] : [])];
+}
+
+/** The only things a web page may ask for. Settings, the log and Notion are out of its reach. */
+const bridge = {
+  ping: async () => ({ post: [{ type: 'ready' }] }),
+  hello: async () => ({ post: await greeting() }),
+  today: async (msg) => {
+    await chrome.storage.local.set({ appToday: { day: dayKey(Date.now()), tasks: cleanTasks(msg.tasks) } });
+    return {};
+  },
+  focus: async (msg) => {
+    const taskId = typeof msg.taskId === 'string' ? msg.taskId.slice(0, 120) : '';
+    const title = typeof msg.title === 'string' ? msg.title.trim().slice(0, 200) : '';
+    const answer = (ok, error = '') => ({ post: [{ type: 'focus-result', ok, error }] });
+    if (!title) return answer(false, 'That task has no name.');
+    await tick();
+    let started = false;
+    await change((data) => {
+      if (data.state.phase === 'focus' || data.state.phase === 'paused') return;
+      actions.start(data, { task: title, taskId, tag: data.sessions.at(-1)?.tag || 'Other', cycles: msg.cycles, remember: false });
+      started = true;
+    });
+    syncNotion();
+    return started ? answer(true) : answer(false, 'A cycle is already running.');
+  },
+  'ack-sessions': async (msg) => {
+    const seen = new Map(Array.isArray(msg.ack) ? msg.ack.filter(Array.isArray) : []);
+    await locked(async () => {
+      const { sessions } = await load();
+      for (const s of sessions) if (seen.has(s.id)) s.appRev = seen.get(s.id);
+      await chrome.storage.local.set({ sessions });
+    });
+    return {};
+  },
+  'ack-captures': async (msg, sender) => {
+    const done = new Set(Array.isArray(msg.ids) ? msg.ids : []);
+    let removed = 0;
+    await locked(async () => {
+      const { captures = [] } = await chrome.storage.local.get('captures');
+      const left = captures.filter((c) => !done.has(c.id));
+      removed = captures.length - left.length;
+      await chrome.storage.local.set({ captures: left });
+    });
+    if (removed) {
+      notify('Saved to your Inbox', removed === 1 ? 'Added to Deep Work Tasks.' : `${removed} items added to Deep Work Tasks.`);
+      const { captureWindow } = await chrome.storage.session.get('captureWindow');
+      if (captureWindow && sender.tab?.windowId === captureWindow) {
+        await chrome.storage.session.remove('captureWindow');
+        setTimeout(() => chrome.windows.remove(captureWindow).catch(() => {}), 1200);
+      }
+    }
+    return {};
+  },
+};
+
+async function fromPage(msg, sender) {
+  const { settings } = await load();
+  const origin = sender.url ? new URL(sender.url).origin : '';
+  if (!settings.appUrl || origin !== settings.appUrl || sender.frameId !== 0 || !Object.hasOwn(bridge, msg.bridge)) return {};
+  return bridge[msg.bridge](msg.data ?? {}, sender);
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (sender.id !== chrome.runtime.id) return false;
-  handle(msg, sender).then(reply, (e) => reply({ ok: false, error: e.message }));
+  // Only the extension's own pages may run commands. A content script is a web page speaking.
+  const own = sender.url?.startsWith(chrome.runtime.getURL(''));
+  if (!own && typeof msg?.bridge !== 'string') return false;
+  (own ? handle(msg, sender) : fromPage(msg, sender)).then(reply, (e) => reply({ ok: false, error: e.message }));
   return true;
 });
+
+/* ---------- right-click to the Inbox ---------- */
+
+async function capture(info, tab) {
+  const item = captureFrom(info, tab);
+  if (!item) return;
+  const { settings } = await load();
+  if (!settings.appUrl) return notify('Deep Work Tasks is not set up', 'Add its address in Deep Cycle settings.');
+  let captures;
+  await locked(async () => {
+    captures = [...((await chrome.storage.local.get('captures')).captures || []), item].slice(-100);
+    await chrome.storage.local.set({ captures });
+  });
+  const open = await appTabs(settings.appUrl);
+  for (const t of open) {
+    const delivered = await chrome.tabs.sendMessage(t.id, { post: [{ type: 'captures', captures }] }).then(() => true, () => false);
+    if (delivered) return;
+  }
+  // No app tab: a small window picks the item up and closes. Nothing goes in its address.
+  const win = await chrome.windows.create({ url: `${settings.appUrl}/#/capture`, type: 'popup', width: 420, height: 300 }).catch(() => null);
+  if (win) await chrome.storage.session.set({ captureWindow: win.id });
+}
+
+chrome.contextMenus.onClicked.addListener((info, tab) => { capture(info, tab); });
+
+async function setUp() {
+  // The content script has no business reading the Notion token or the log.
+  await chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch(() => {});
+  await chrome.contextMenus.removeAll();
+  chrome.contextMenus.create({ id: 'deep-work-inbox', title: 'Add to Deep Work Inbox', contexts: ['page', 'link', 'selection'] });
+  await registerBridge((await load()).settings.appUrl);
+}
 
 /* ---------- events ---------- */
 
 chrome.alarms.onAlarm.addListener(() => tick());
-chrome.runtime.onStartup.addListener(() => tick());
-chrome.runtime.onInstalled.addListener(() => tick());
+chrome.runtime.onStartup.addListener(() => { setUp(); tick(); });
+chrome.runtime.onInstalled.addListener(() => { setUp(); tick(); });
 
 chrome.idle.onStateChanged.addListener(async (idle) => {
   if (idle !== 'locked') return;

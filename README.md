@@ -36,6 +36,17 @@ empty, and removing the extension deletes the local log, so do neither when upda
 
 Cycles logged before you connect are sent once you do.
 
+## Link Deep Work Tasks (optional)
+1. Run [Deep Work Tasks](https://github.com/zaryab2000/deep_work_tasks).
+2. In Deep Cycle **Settings**, check the app address (default `http://localhost:8787`) and save.
+3. Reload the app tab.
+
+| Action | How |
+|---|---|
+| Focus on a task | The timer button on a task in the app, or pick a task in the popup |
+| Tick it off | "Finished the whole task" in the note after a cycle |
+| Save a page | Right-click the page, a link or selected text, then **Add to Deep Work Inbox** |
+
 ## Daily use
 | Action | How |
 |---|---|
@@ -68,7 +79,10 @@ Cycles logged before you connect are sent once you do.
 - You can switch it off from `chrome://extensions`.
 
 ## Privacy and permissions
-- Access to all sites is needed to redirect blocked pages. There are no content scripts.
+- Access to all sites is needed to redirect blocked pages.
+- The only content script runs on the Deep Work Tasks address you set. It passes task names,
+  focus times and saved pages between the app and the extension, and nothing else. It cannot
+  change settings or reach the Notion token.
 - The only server the extension can connect to is `api.notion.com` (enforced by its content security policy).
 - The Notion token is stored unencrypted in your browser profile. It is never in this repo.
 

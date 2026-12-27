@@ -1,5 +1,6 @@
 import { TAGS, MINUTE, clock, duration, dayKey, matchSite, normaliseSite, summarise, planMinutes, whole } from './lib/core.js';
 import { $, el, read, send, choices, chosen, paintMinutes } from './lib/ui.js';
+import { todaysTasks } from './lib/bridge.js';
 
 if (location.search.includes('window')) document.body.classList.add('window');
 
@@ -11,6 +12,26 @@ let shownBreak = null;
 const draft = () => chrome.storage.local.set({ draft: {
   task: $('#task').value, tag: chosen('tag'), note: $('#note').value, noteFor: data.state.reviewId,
 } });
+
+/* Today's plan from Deep Work Tasks, so a cycle can be tied to a task. */
+let planned = [];
+const pickedId = () => planned.find((t) => t.title === $('#task').value)?.id || '';
+
+async function showPlanned() {
+  planned = todaysTasks((await chrome.storage.local.get('appToday')).appToday);
+  $('#planned').hidden = !planned.length;
+  $('#planned').replaceChildren(...planned.slice(0, 6).map((t) => {
+    const button = el('button', { type: 'button', textContent: t.title, title: t.title });
+    button.setAttribute('aria-pressed', String(t.title === $('#task').value));
+    button.onclick = () => {
+      $('#task').value = t.title;
+      draft();
+      showPlanned();
+      $('#task').focus();
+    };
+    return button;
+  }));
+}
 
 function fillForms() {
   const { settings, sessions } = data;
@@ -50,6 +71,7 @@ function render() {
   if (state.reviewId !== shownReview) {
     if (shownReview !== null) {
       $('#note').value = '';
+      $('#task-done').checked = false;
       for (const r of document.querySelectorAll('input[name=outcome]')) r.checked = false;
     }
     shownReview = state.reviewId;
@@ -57,6 +79,7 @@ function render() {
   if (reviewing) {
     const minutes = duration(reviewing.focusMs);
     $('#review-title').textContent = `${minutes} done. What did you get done?`;
+    $('#done-row').hidden = !reviewing.taskId;
   }
 
   const todays = sessions.filter((s) => dayKey(s.startedAt) === dayKey(Date.now()));
@@ -155,9 +178,13 @@ const start = async (task, tag, options) => {
 $('#setup').addEventListener('submit', (e) => {
   e.preventDefault();
   if (!$('#task').value.trim()) return $('#task').focus();
-  start($('#task').value, chosen('tag'), { minutes: Number(chosen('length')), breakMin: Number(chosen('rest')), cycles: cycleCount() });
+  start($('#task').value, chosen('tag'), { taskId: pickedId(), minutes: Number(chosen('length')), breakMin: Number(chosen('rest')), cycles: cycleCount() });
 });
-$('#setup').addEventListener('input', () => { draft(); showTotal(); });
+$('#setup').addEventListener('input', (e) => {
+  draft();
+  showTotal();
+  if (e.target.id === 'task') showPlanned();
+});
 const step = (by) => { $('#cycles').value = whole(cycleCount() + by, 1, 12, 1); showTotal(); };
 $('#fewer').onclick = () => step(-1);
 $('#more').onclick = () => step(1);
@@ -167,7 +194,7 @@ $('#end-running').onclick = () => send('endSession');
 $('#review').addEventListener('input', draft);
 $('#review').addEventListener('submit', async (e) => {
   e.preventDefault();
-  await send('review', { id: data.state.reviewId, note: $('#note').value, outcome: chosen('outcome') });
+  await send('review', { id: data.state.reviewId, note: $('#note').value, outcome: chosen('outcome'), taskDone: $('#task-done').checked });
   $('#note').value = '';
 });
 $('#skip').onclick = () => send('review', { id: data.state.reviewId });
@@ -175,7 +202,7 @@ $('#toggle').onclick = () => send(data.state.phase === 'paused' ? 'resume' : 'pa
 $('#finish').onclick = () => send('finish');
 // Leaving the break saves whatever is in the note box.
 const saveNote = async () => {
-  if (data.state.reviewId) await send('review', { id: data.state.reviewId, note: $('#note').value, outcome: chosen('outcome') });
+  if (data.state.reviewId) await send('review', { id: data.state.reviewId, note: $('#note').value, outcome: chosen('outcome'), taskDone: $('#task-done').checked });
 };
 $('#new-task').onclick = async () => {
   await saveNote();
@@ -185,17 +212,23 @@ $('#new-task').onclick = async () => {
 $('#again').onclick = async () => {
   const last = data.sessions.at(-1);
   const { plan } = data.state;
+  const finished = $('#task-done').checked && data.state.reviewId === last?.id;
   await saveNote();
   if (plan && plan.index < plan.total) return send('startNext');
-  start(last?.task || '', last?.tag || 'Code', { minutes: data.settings.focusMin, cycles: 1, remember: false });
+  start(last?.task || '', last?.tag || 'Code', { taskId: finished ? '' : last?.taskId, minutes: data.settings.focusMin, cycles: 1, remember: false });
 };
 
-chrome.storage.onChanged.addListener(async () => { data = await read(); render(); });
+chrome.storage.onChanged.addListener(async (changes) => {
+  data = await read();
+  render();
+  if (changes.appToday) showPlanned();
+});
 
 await send('check');
 data = await read();
 fillForms();
 render();
+showPlanned();
 offerBlock();
 if (!$('#setup').hidden) $('#task').focus();
 setInterval(paintClock, 250);

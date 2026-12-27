@@ -176,6 +176,116 @@ state = await get('state');
 assert.equal(state.phase, 'paused'); assert.equal(state.remainingMs, 40 * 60000, 'sleep not counted');
 await msg({ type: 'endSession' }); await wait();
 
+/* ---------- Deep Work Tasks link ---------- */
+const APP = 'http://localhost:8765';
+await msg({ type: 'settings', patch: { appUrl: 'ftp://nope' } });
+assert.equal((await get('settings')).appUrl, 'http://localhost:8787', 'unusable address ignored');
+await msg({ type: 'settings', patch: { appUrl: `${APP}/anything` } }); await wait();
+assert.equal((await get('settings')).appUrl, APP);
+
+const fakeApp = async (url) => {
+  const page = await ctx.newPage();
+  await page.addInitScript(() => {
+    window.heard = [];
+    window.addEventListener('message', (e) => e.data?.source === 'deep-cycle' && window.heard.push(e.data));
+  });
+  await page.goto(url);
+  await wait();
+  return page;
+};
+const say = async (page, type, data = {}) => { await page.evaluate((m) => window.postMessage(m, location.origin), { source: 'deep-work-tasks', type, ...data }); await wait(); };
+const heard = (page, type) => page.evaluate((t) => window.heard.filter((m) => m.type === t), type);
+const lastState = async (page) => (await heard(page, 'state')).at(-1)?.state;
+
+const app = await fakeApp(`${APP}/#/today`);
+assert.equal((await heard(app, 'ready')).length, 1, 'the configured app is greeted');
+
+// Any other page gets no answer and can change nothing, even on the same host name.
+for (const url of ['http://blocked.test:8765/x', 'http://notblocked.test:8765/']) {
+  const stranger = await fakeApp(url);
+  await say(stranger, 'hello');
+  await say(stranger, 'focus', { taskId: 't', title: 'From a stranger', cycles: 1 });
+  assert.equal(await stranger.evaluate(() => window.heard.length), 0);
+  await stranger.close();
+}
+assert.equal((await get('state')).phase, 'idle');
+
+// The app can ask for bridge operations only, never the extension's own commands.
+const before = JSON.stringify(await get('settings'));
+await say(app, 'settings', { patch: { blocklist: [] } });
+await say(app, 'connect', { token: 'stolen', source: 'x' });
+await say(app, 'remove', { id: (await get('sessions'))[0].id });
+assert.equal(JSON.stringify(await get('settings')), before);
+assert.equal((await get('sessions')).length > 0, true);
+
+// History from before the link arrives once, then stays acknowledged.
+await say(app, 'hello');
+const sent = (await heard(app, 'sessions')).at(-1).sessions;
+assert.equal(sent.length, (await get('sessions')).length);
+await say(app, 'ack-sessions', { ack: sent.map((s) => [s.id, s.rev]) });
+await app.evaluate(() => { window.heard = []; });
+await say(app, 'hello');
+assert.equal((await heard(app, 'sessions')).length, 0, 'nothing sent twice');
+
+// Today's tasks show up in the popup.
+await msg({ type: 'review', id: (await get('state')).reviewId }); // clear the last pending note
+await say(app, 'today', { tasks: [{ id: 'task-9', title: 'Ship the bridge' }, { id: 'task-8', title: '<img src=x onerror=alert(1)>' }, { id: 7 }] });
+await refresh();
+assert.equal(await popup.locator('#planned button').count(), 2);
+assert.equal(await popup.locator('#planned img').count(), 0);
+assert.ok(await height() <= 600, 'setup with planned tasks fits');
+await popup.click('#planned >> text=Ship the bridge');
+assert.equal(await popup.inputValue('#task'), 'Ship the bridge');
+await shot('planned');
+await popup.press('#task', 'Enter'); await wait();
+assert.equal((await get('state')).session.taskId, 'task-9', 'cycle tied to the picked task');
+assert.equal((await lastState(app)).taskId, 'task-9', 'app told at once');
+await say(app, 'focus', { taskId: 'task-2', title: 'Second', cycles: 1 });
+assert.deepEqual((await heard(app, 'focus-result')).at(-1), { source: 'deep-cycle', type: 'focus-result', ok: false, error: 'A cycle is already running.' });
+
+// Finishing the whole task is reported with the session.
+await patchState({ endsAt: Date.now() + 10 * 60000 });
+await msg({ type: 'finish' }); await wait();
+await refresh();
+assert.ok(await popup.isVisible('#task-done'));
+await popup.check('#task-done');
+await popup.fill('#note', 'Bridge shipped');
+await popup.click('text=Save note'); await wait();
+const logged = (await heard(app, 'sessions')).at(-1).sessions.at(-1);
+assert.equal(logged.taskId, 'task-9'); assert.equal(logged.taskDone, true); assert.equal(logged.note, 'Bridge shipped');
+assert.ok(logged.rev > 1);
+await msg({ type: 'endSession' }); await wait();
+
+// Focus started from the app, without changing your usual timer settings.
+const usual = (await get('settings')).cycles;
+await say(app, 'focus', { taskId: 'task-2', title: 'Second task', cycles: 4 });
+assert.equal((await heard(app, 'focus-result')).at(-1).ok, true);
+state = await get('state');
+assert.equal(state.phase, 'focus'); assert.equal(state.session.taskId, 'task-2'); assert.equal(state.plan.total, 4);
+assert.equal((await get('settings')).cycles, usual);
+await msg({ type: 'endSession' }); await wait();
+
+// Right-click capture: queued, handed to the open app tab, dropped once confirmed.
+await sw.evaluate(() => chrome.contextMenus.onClicked.dispatch(
+  { menuItemId: 'deep-work-inbox', pageUrl: 'https://example.com/a', linkUrl: 'https://example.com/read-me', selectionText: 'A good read' }, { title: 'Page' }));
+await wait();
+const queued = (await heard(app, 'captures')).at(-1).captures;
+assert.deepEqual([queued[0].url, queued[0].title], ['https://example.com/read-me', 'A good read']);
+await say(app, 'ack-captures', { ids: queued.map((c) => c.id) });
+assert.deepEqual(await get('captures'), []);
+
+// With no app tab open, a small window is opened to collect it; nothing is put in its address.
+await app.close();
+const opened = ctx.waitForEvent('page');
+await sw.evaluate(() => chrome.contextMenus.onClicked.dispatch(
+  { menuItemId: 'deep-work-inbox', pageUrl: 'https://example.com/private-page', selectionText: 'secret words' }, { title: 'Page' }));
+const small = await opened;
+await wait();
+assert.equal(small.url(), `${APP}/#/capture`);
+assert.equal((await get('captures')).length, 1, 'kept until the app confirms');
+await small.close();
+await sw.evaluate(() => chrome.storage.local.set({ captures: [] }));
+
 /* ---------- dashboard ---------- */
 const dash = await ctx.newPage();
 await dash.goto(`${base}/dashboard.html#log`); await wait();
@@ -187,6 +297,12 @@ if (shots) await dash.screenshot({ path: `${shots}/settings.png`, fullPage: true
 await dash.goto(`${base}/dashboard.html#sites`); await wait();
 await dash.fill('#site', 'https://www.YouTube.com/'); await dash.press('#site', 'Enter'); await wait();
 assert.ok((await get('settings')).blocklist.includes('youtube.com'));
+await dash.goto(`${base}/dashboard.html#settings`); await wait();
+await dash.fill('#appUrl', 'http://example.com'); await dash.click('#app button'); await wait();
+assert.match(await dash.textContent('#app-status'), /https/, 'plain http refused outside your own network');
+await dash.fill('#appUrl', ''); await dash.click('#app button'); await wait();
+assert.equal((await get('settings')).appUrl, '');
+assert.deepEqual(await sw.evaluate(async () => (await chrome.scripting.getRegisteredContentScripts()).map((c) => c.id)), [], 'link off');
 
 assert.deepEqual(errors, []);
 console.log('ALL PASSED');

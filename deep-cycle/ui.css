@@ -133,3 +133,9 @@ body.blocked { min-height: 100vh; display: grid; place-items: center; padding: 2
 /* Chrome caps popups at 600px: keep the break compact while the note is open. */
 .popup #review:not([hidden]) ~ #break { gap: 8px; }
 .popup #review:not([hidden]) ~ #break :is(.minutes, .muted) { display: none; }
+
+/* today's tasks from Deep Work Tasks */
+.planned { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; max-height: 66px; overflow-y: auto; flex: none; }
+.planned button { max-width: 100%; padding: 4px 10px; border-radius: 999px; font-weight: 500; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.planned button[aria-pressed=true] { background: var(--action); border-color: var(--action); color: var(--on-action); }
+.popup label.check { display: flex; gap: 8px; align-items: center; font-weight: 500; }
