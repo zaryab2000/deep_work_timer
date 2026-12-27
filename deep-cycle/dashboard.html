@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Deep Cycle</title><link rel="stylesheet" href="ui.css"></head>
+<body class="dash">
+<h1>Deep Cycle</h1>
+<nav>
+  <a href="#log">Work log</a>
+  <a href="#sites">Blocked sites</a>
+  <a href="#settings">Settings</a>
+</nav>
+
+<section id="log">
+  <div class="between">
+    <h2 id="week-label"></h2>
+    <div class="row"><button id="prev">Previous week</button><button id="next">Next week</button></div>
+  </div>
+  <div><div class="total" id="total"></div><div class="muted" id="totals"></div></div>
+  <div class="chart" id="chart"></div>
+  <div class="daynames" id="daynames"></div>
+  <div id="by-tag"></div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>When</th><th>Work</th><th>What got done</th><th>Time</th><th>Outcome</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="muted" id="empty">No cycles this week. Start one from the toolbar icon.</p>
+  </div>
+  <div class="row"><button id="csv">Export all as CSV</button></div>
+</section>
+
+<section id="sites" hidden>
+  <h2>Blocked while you focus</h2>
+  <form id="add" class="row">
+    <input type="text" id="site" class="grow" aria-label="Website address" placeholder="youtube.com or youtube.com/shorts">
+    <button type="submit">Block site</button>
+  </form>
+  <p class="error" id="site-error" role="alert" hidden></p>
+  <div class="row" id="suggested" style="flex-wrap:wrap"></div>
+  <ul class="sites" id="list"></ul>
+</section>
+
+<section id="settings" hidden>
+  <form class="form" id="timer">
+    <h2>Timer</h2>
+    <label><span>Focus length in minutes</span><input type="number" id="focusMin" min="1" max="180" required></label>
+    <label><span>Break length in minutes</span><input type="number" id="breakMin" min="1" max="60" required></label>
+    <label class="check"><input type="checkbox" id="autoPauseOnLock"><span>Pause when my screen locks</span></label>
+    <label class="check"><input type="checkbox" id="blockWhilePaused"><span>Keep sites blocked while paused</span></label>
+    <label class="check"><input type="checkbox" id="openOnCycleEnd"><span>Open a small window when a cycle ends</span></label>
+    <button class="primary" type="submit">Save timer settings</button>
+    <p id="timer-status" role="status"></p>
+  </form>
+  <form class="form" id="notion">
+    <h2>Notion</h2>
+    <ol>
+      <li><a href="https://www.notion.so/developers/connections" target="_blank" rel="noreferrer">Create an internal connection</a> with read, insert and update content turned on.</li>
+      <li>Open your work log database in Notion, choose ••• then Connections, and add it.</li>
+      <li>Paste the token and the database link below.</li>
+    </ol>
+    <label><span>Token</span><input type="password" id="token" autocomplete="off" required></label>
+    <label><span>Database link or ID</span><input type="text" id="source" required></label>
+    <button class="primary" type="submit">Connect Notion</button>
+    <p id="notion-status" role="status"></p>
+    <p class="muted">The token is stored unencrypted in this browser profile. Give the connection access to this one database only.</p>
+  </form>
+</section>
+<script type="module" src="dashboard.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+*secret*
+*token*.txt
+
+# Your work history: CSV exports and browser profiles hold the log and the Notion token
+*.csv
+profile/
+test-profile/
+
+# Build output and local files
+dist/
+*.zip
+*.crx
+node_modules/
+screenshots/
+.DS_Store
+.claude/settings.local.json

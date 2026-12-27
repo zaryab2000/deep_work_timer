@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Deep Cycle</title><link rel="stylesheet" href="ui.css"></head>
+<body class="popup" data-phase="idle">
+<header class="between">
+  <h1>Deep Cycle</h1>
+  <nav class="row">
+    <a class="link" href="dashboard.html#log" target="_blank">Log</a>
+    <a class="link" href="dashboard.html#sites" target="_blank">Sites</a>
+    <a class="link" href="dashboard.html#settings" target="_blank">Settings</a>
+  </nav>
+</header>
+<main>
+  <form id="review" class="note stack" hidden>
+    <h2 id="review-title">What did you get done?</h2>
+    <textarea id="note" aria-label="What you got done" placeholder="One line is enough"></textarea>
+    <fieldset id="outcomes" class="choices even"><legend>How did it go?</legend></fieldset>
+    <div class="row">
+      <button class="primary grow" type="submit">Save note</button>
+      <button type="button" class="link" id="skip">Skip</button>
+    </div>
+  </form>
+
+  <form id="setup" class="stack" hidden>
+    <label for="task"><h2>What are you working on?</h2></label>
+    <input type="text" id="task" maxlength="200" autocomplete="off" required placeholder="Draft the x402 article intro">
+    <fieldset id="tags" class="choices"><legend>Type of work</legend></fieldset>
+    <fieldset id="lengths" class="choices even"><legend>Cycle length</legend></fieldset>
+    <button class="primary" type="submit">Start focusing</button>
+    <div class="today">
+      <div id="today"></div>
+      <div id="blocks" class="blocks"></div>
+    </div>
+  </form>
+
+  <section id="running" class="stack" hidden>
+    <div class="task" id="current"></div>
+    <div id="reason" class="muted" hidden></div>
+    <div class="clock" id="clock" role="timer"></div>
+    <div class="minutes" id="grid"></div>
+    <div class="row">
+      <button class="primary grow" id="toggle"></button>
+      <button id="finish">Finish now</button>
+    </div>
+    <div class="muted" id="meta"></div>
+  </section>
+
+  <section id="break" class="stack" hidden>
+    <div><h2>Break</h2><div class="muted">Sites are open. Stand up, drink water.</div></div>
+    <div class="clock" id="break-clock" role="timer"></div>
+    <div class="minutes" id="break-grid"></div>
+    <button class="primary" id="again">Start next cycle, same task</button>
+    <button id="new-task">End break and pick a new task</button>
+  </section>
+</main>
+<footer class="stack">
+  <button id="block-site" hidden></button>
+  <div id="sync" class="banner" hidden></div>
+</footer>
+<script type="module" src="popup.js"></script>
+</body>
+</html>
